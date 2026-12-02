@@ -161,7 +161,57 @@ alias watch-topics="watch -d -n 1 ros2 topic list"
 alias watch-nodes="watch -d -n 1 ros2 node list"
 alias restart-daemon="ros2 daemon stop && pkill ros2 && ros2 daemon start"
 
-alias ros-clear-env='unset COLCON_WS ROS_VERSION ROS_PYTHON_VERSION ROS_DISTRO AMENT_PREFIX_PATH COLCON_PREFIX_PATH PYTHONPATH CMAKE_PREFIX_PATH'
+# Workspaces sourced underneath COLCON_WS, at startup and on every ros-switch-ws.
+_ros_source_underlays() {
+    source "/opt/ros2bag_tools_ws/install/local_setup.${SHELL_EXTENSION}"
+}
+
+# _ros_strip_path <path-list> [prefix]: drop /opt/ros/* and <prefix>* entries.
+# awk rather than arrays so it behaves the same under bash and zsh.
+_ros_strip_path() {
+    printf '%s' "$1" | awk -v RS=: -v ORS=: -v ws="$2" \
+        '$0 != "" && $0 !~ /^\/opt\/ros\// && (ws == "" || index($0, ws) != 1)' | sed 's/:$//'
+}
+
+# ros-clear-env: undo setup-distro in this shell (same cleanup as sim_env.sh's
+# clean_ros_env, plus the current COLCON_WS's PATH/LD_LIBRARY_PATH entries).
+unalias ros-clear-env 2>/dev/null  # zsh refuses to define a function over an alias
+ros-clear-env() {
+    export PATH="$(_ros_strip_path "$PATH" "$COLCON_WS")"
+    export LD_LIBRARY_PATH="$(_ros_strip_path "$LD_LIBRARY_PATH" "$COLCON_WS")"
+    unset COLCON_WS ROS_VERSION ROS_PYTHON_VERSION ROS_DISTRO AMENT_PREFIX_PATH \
+        COLCON_PREFIX_PATH PYTHONPATH CMAKE_PREFIX_PATH PKG_CONFIG_PATH
+}
+
+# ros-switch-ws <ws> [distro]: point this terminal only at another colcon
+# workspace. Cleans the env, re-exports COLCON_WS, re-runs setup-distro.
+# <ws> may be the workspace or a repo root with ros_ws/ in it. distro defaults
+# to the current ROS_DISTRO. New terminals still get the COLCON_WS below.
+ros-switch-ws() {
+    local ws="${1:-}" distro="${2:-${ROS_DISTRO:-humble}}"
+    if [ -z "$ws" ]; then
+        echo "usage: ros-switch-ws <workspace> [distro]   (current: ${COLCON_WS:-unset})" >&2
+        return 2
+    fi
+    ws="$(cd "$ws" 2>/dev/null && pwd)" || { echo "ros-switch-ws: no such dir '$1'" >&2; return 1; }
+    if [ ! -d "$ws/install" ] && [ -d "$ws/ros_ws/install" ]; then
+        ws="$ws/ros_ws"
+    fi
+    if [ ! -f "$ws/install/local_setup.$SHELL_EXTENSION" ]; then
+        echo "ros-switch-ws: $ws/install/local_setup.$SHELL_EXTENSION missing (not built?)" >&2
+        return 1
+    fi
+    if [ ! -f "/opt/ros/$distro/setup.$SHELL_EXTENSION" ]; then
+        echo "ros-switch-ws: ROS distro '$distro' not installed" >&2
+        return 1
+    fi
+
+    ros-clear-env
+    export COLCON_WS="$ws"
+    _ros_source_underlays
+    setup-distro "$distro"
+}
+alias switch-ws='ros-switch-ws'
 
 # basically use use --start and --end after this
 alias bag-cut="ros2 bag cut --out-storage mcap -o cut"
@@ -196,6 +246,18 @@ mas-web() {
     xdg-open "$url" >/dev/null 2>&1 &
 }
 
+# Source-built GUI (fkie_mas_gui master + node/topic graph view) with the matching ROS overlay
+# in ~/source_builds/mas_ws (daemon 5.10.3; the apt daemon 5.6.6 is too old for this GUI).
+# The overlay is sourced in the GUI's environment so the daemon it starts is the overlay one.
+# Build: cd ~/source_builds/fkie-multi-agent-suite/fkie_mas_gui && npm run build:unpack
+mas-src() {
+    local _gui="$HOME/source_builds/fkie-multi-agent-suite/fkie_mas_gui/dist/linux-unpacked/mas-gui"
+    local _ws="$HOME/source_builds/mas_ws/install/setup.bash"
+    [ -x "$_gui" ] || { echo "mas-src: $_gui not built (npm run build:unpack in fkie_mas_gui)" >&2; return 1; }
+    [ -f "$_ws" ] || { echo "mas-src: overlay $_ws missing (colcon build in ~/source_builds/mas_ws)" >&2; return 1; }
+    ( source "$_ws" && setsid "$_gui" --no-sandbox --ros-domain-id="${ROS_DOMAIN_ID:-0}" "$@" >/tmp/mas-gui-src.log 2>&1 & )
+}
+
 
 
 ### all work specific things for now 
@@ -207,21 +269,23 @@ export WEBOTS_HOME=/usr/local/webots
 #export WEBOTS_PROJECT=$HOME/documents/ros/dual_arm_ws/src/dual_arm_control/hardware/webots_sim_driver
 
 ## Main setup using above aliases
-export COLCON_WS="/home/$USER/DroneInterceptorWs/DroneInterceptor/ros_ws"
+#export COLCON_WS="/home/$USER/DroneInterceptorWs/DroneInterceptor/ros_ws"
+export COLCON_WS="/home/$USER/DroneInterceptorWs/DroneInterceptor-speech-dispatcher/ros_ws"
 #export COLCON_WS="/home/$USER/workspace/Maveric-AI-a2rl"
-#
+
 export PATH="$PATH:/home/$USER/workspace/Maveric-AI-a2rl/scripts:/home/$USER/workspace/Maveric-AI-a2rl/"
 
 export DRONE_INTERCEPTOR_PATH="/home/$USER/DroneInterceptorWs/DroneInterceptor"
 export PATH="$PATH:$DRONE_INTERCEPTOR_PATH/voxl-tflite-server/"
-export PATH="$PATH:$DRONE_INTERCEPTOR_PATH/voxl-tflite-server/scripts/common"
+export PATH="$PATH:$DRONE_INTERCEPTOR_PATH/voxl-tflite-server/scripts/common/"
 
 export PATH="$PATH:$DRONE_INTERCEPTOR_PATH/scripts/"
-export PATH="$PATH:$DRONE_INTERCEPTOR_PATH/scripts/voxl2_setup"
-export PATH="$PATH:$DRONE_INTERCEPTOR_PATH/scripts/yolo_dataset_prep"
+export PATH="$PATH:$DRONE_INTERCEPTOR_PATH/scripts/voxl2_setup/"
+export PATH="$PATH:$DRONE_INTERCEPTOR_PATH/scripts/yolo_dataset_prep/"
+export PATH="$PATH:$DRONE_INTERCEPTOR_PATH/scripts/data_analysis/"
 
 # Source other workspace before sourcing our workspace
-source /opt/ros2bag_tools_ws/install/local_setup.bash
+_ros_source_underlays
 setup-humble
 
 ## DDS 
@@ -240,16 +304,163 @@ source /home/collin/DroneInterceptorWs/DroneInterceptor/ros_ws/src/arcspear_laun
 
 alias mavgcl="/home/$USER/DroneInterceptorWs/MAVGCL/run.sh"
 
+alias avenv="source .venv/bin/activate"
+
 alias ashell="adb wait-for-device && adb shell"
 alias apush="adb wait-for-device && adb push --sync"
 
 #export VOXL_IP="arcspear1.local"
-export VOXL_IP="hunter.local"
 #export VOXL_IP="arcspear3.local"
+#export VOXL_IP="hunter.local"
+export VOXL_IP="bullet4.local"
+#export VOXL_IP="racing103.local"
 #export VOXL_IP="192.168.168.100"
-alias vssh='sshpass -p oelinux123 ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@${VOXL_IP}'
-alias vscp='sshpass -p oelinux123 scp -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@${VOXL_IP}'
+# vssh [host] [ssh args...]   - defaults to $VOXL_IP
+# -L forwards while connected: localhost:8888 -> device 8888, and
+# localhost:8080 -> device 80 (voxl-portal). 8080 rather than 80 locally so ssh
+# can bind it without root.
+vssh() {
+    local host="${1:-$VOXL_IP}"
+    [ $# -gt 0 ] && shift
+    sshpass -p oelinux123 ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+        -L 8888:localhost:8888 -L 8080:localhost:80 "root@${host}" "$@"
+}
 
-alias rssh="ssh -o KexAlgorithms=+diffie-hellman-group14-sha1 -o HostKeyAlgorithms=+ssh-rsa"
+# vscp [host] <src> [src...] <dst>  - defaults to $VOXL_IP.
+# Any path starting with ':' is remote, e.g.  vscp arcspear1.local :/data/foo.mcap .
+vscp() {
+    local host="$VOXL_IP"
+    # a bare first arg (no ':' and no '/') is the hostname, otherwise fall back to $VOXL_IP
+    case "$1" in
+        *:*|*/*|"") ;;
+        *) host="$1"; shift ;;
+    esac
+    sshpass -p oelinux123 scp -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+        "${@/#:/root@${host}:}"
+}
 
-alias avenv="source .venv/bin/activate"
+# rssh <host> [ssh args...]  - always logs in as admin (the radio's account).
+# Legacy kex/hostkey algos so modern openssh will still talk to it.
+rssh() {
+    local host="$1"
+    if [ -z "$host" ]; then
+        echo "usage: rssh <host> [ssh args...]" >&2
+        return 1
+    fi
+    shift
+    ssh -o KexAlgorithms=+diffie-hellman-group14-sha1 -o HostKeyAlgorithms=+ssh-rsa \
+        "admin@${host}" "$@"
+}
+
+# kill-sim: tear down the WHOLE sitl.launch.py tree — the Isaac/PX4/uXRCE sim
+# side plus every ROS node the launch brings up (radar_server, perception,
+# radar_client, navsatfix, autonomy, recording) and the ros2 launch parent.
+# -9 because a wedged Isaac/kit ignores SIGTERM. px4's comm is exactly "px4"
+# (kept as a -x comm match so it can't over-match px4_* node cmdlines).
+alias kill-sim="pkill -9 -f 'isaacsim|full_sim\.py|MicroXRCEAgent|sitl\.launch\.py|ghost_radar_node|echoshield_map_publisher_node|target_track_sender|target_track_receiver|static_radar_calibration_publisher|foxglove_bridge|robot_state_publisher|vision_detection_converter_node|quant_detector_node|px4_local_navsatfix|radar_navsatfix|lib/kalman_filter/tracker|state_machine_node|intercept_controller_node|ros2 bag record'; pkill -9 -x px4"
+
+# ros2-kill-all [-n] [-o] [-t seconds]: kill EVERY ROS 2 process this user owns.
+# A process counts as ROS 2 if it has librcl.so mapped, which every rclcpp /
+# rclpy / rclc node, `ros2 launch` parent, `ros2 bag record`, foxglove_bridge
+# and the ros2 daemon do, whatever it is named or however it was started. So
+# unlike kill-sim there is no name list to keep in sync. The stale entries in
+# `ros2 node list` are exactly these: a launch parent dies (terminal closed,
+# crash) and its node children get reparented to systemd --user, still alive
+# and still in the graph.
+# Not caught, because they are not nodes: PX4, MicroXRCEAgent, Isaac without
+# the ros2_bridge extension. kill-sim is still the tool for the whole sim tree.
+# Caught, so be aware: Isaac WITH ros2_bridge, anything in Foxglove talking
+# through foxglove_bridge (the bridge dies, the GUI stays).
+#   -n   dry run: list what would be killed and exit
+#   -o   orphans only: processes whose launch parent is gone (reparented to
+#        pid 1 or systemd --user). Safe to run while a live launch is up.
+#   -t   seconds to wait after SIGTERM before escalating to SIGKILL (default 5)
+# Sourced by both bash and zsh: no arrays, no unquoted word splitting.
+ros2-kill-all() {
+    local dry_run=0 orphans_only=0 grace_s=5 what="ROS 2"
+    local pids="" survivors="" pid="" ppid="" comm="" node_name=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -n|--dry-run) dry_run=1 ;;
+            -o|--orphans) orphans_only=1; what="orphaned ROS 2" ;;
+            -t|--timeout) shift; grace_s="${1:-}" ;;
+            -h|--help) echo "usage: ros2-kill-all [-n] [-o] [-t seconds]" >&2; return 2 ;;
+            *) echo "ros2-kill-all: unknown option '$1'" >&2; return 2 ;;
+        esac
+        shift
+    done
+    case "$grace_s" in
+        ''|*[!0-9]*) echo "ros2-kill-all: -t needs a whole number of seconds" >&2; return 2 ;;
+    esac
+
+    # /proc/<pid>/maps is only readable for our own processes, so the scan is
+    # naturally limited to this user. $$ is excluded in case this shell was
+    # exec'd from something that itself has rcl loaded.
+    pids="$(grep -ls 'librcl\.so' /proc/[0-9]*/maps 2>/dev/null | cut -d/ -f3 | grep -vx "$$")"
+    if [ -n "$pids" ] && [ "$orphans_only" -eq 1 ]; then
+        pids="$(while read -r pid; do
+            ppid="$(awk '/^PPid:/ { print $2 }' "/proc/$pid/status" 2>/dev/null)"
+            case "$ppid" in
+                '') ;;
+                1) echo "$pid" ;;
+                *) [ "$(cat "/proc/$ppid/comm" 2>/dev/null)" = "systemd" ] && echo "$pid" ;;
+            esac
+        done <<< "$pids")"
+    fi
+    if [ -z "$pids" ]; then
+        echo "ros2-kill-all: no $what processes found"
+        return 0
+    fi
+
+    echo "ros2-kill-all: $(printf '%s\n' "$pids" | wc -l) $what process(es):"
+    while read -r pid; do
+        [ -r "/proc/$pid/comm" ] || continue
+        comm="$(cat "/proc/$pid/comm")"
+        node_name="$(tr '\0' ' ' < "/proc/$pid/cmdline" | grep -oE '__node:=[^ ]+' | head -n 1)"
+        printf '  %-8s %-16s %s\n' "$pid" "$comm" "${node_name#__node:=}"
+    done <<< "$pids"
+    if [ "$dry_run" -eq 1 ]; then
+        echo "ros2-kill-all: dry run, nothing killed"
+        return 0
+    fi
+
+    # Stop the daemon cleanly first so it stops handing out the stale graph.
+    # It has librcl mapped and is detached, so it is in $pids in both modes
+    # and would die anyway; it is restarted fresh at the end.
+    command ros2 daemon stop >/dev/null 2>&1
+
+    echo "ros2-kill-all: SIGTERM, waiting up to ${grace_s}s"
+    while read -r pid; do kill -TERM "$pid" 2>/dev/null; done <<< "$pids"
+
+    local waited_ds=0
+    while :; do
+        survivors="$(while read -r pid; do kill -0 "$pid" 2>/dev/null && echo "$pid"; done <<< "$pids")"
+        [ -z "$survivors" ] && break
+        [ "$waited_ds" -ge $((grace_s * 10)) ] && break
+        sleep 0.1
+        waited_ds=$((waited_ds + 1))
+    done
+
+    if [ -n "$survivors" ]; then
+        echo "ros2-kill-all: still alive after ${grace_s}s, SIGKILL:"
+        while read -r pid; do
+            printf '  %s %s\n' "$pid" "$(cat "/proc/$pid/comm" 2>/dev/null)"
+            kill -KILL "$pid" 2>/dev/null
+        done <<< "$survivors"
+        sleep 0.5
+        survivors="$(while read -r pid; do kill -0 "$pid" 2>/dev/null && echo "$pid"; done <<< "$survivors")"
+    fi
+
+    # Fresh daemon so the next `ros2 node list` starts discovery now rather
+    # than on first use.
+    command ros2 daemon start >/dev/null 2>&1
+
+    if [ -n "$survivors" ]; then
+        echo "ros2-kill-all: could not kill: $(printf '%s\n' "$survivors" | tr '\n' ' ')" >&2
+        return 1
+    fi
+    echo "ros2-kill-all: done, all $what processes gone"
+}
+alias kill-nodes='ros2-kill-all'
+
+export QAIRT_SDK_ROOT='/home/collin/DroneInterceptorWs/DroneInterceptor/voxl-tflite-server/qairt-sdk'
