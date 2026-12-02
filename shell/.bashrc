@@ -133,6 +133,10 @@ if [ -f $HOME/.ros_setup ]; then
     . $HOME/.ros_setup
 fi
 
+if [ -f $HOME/.env ]; then
+    . $HOME/.env
+fi
+
 # enable programmable completion features (you don't need to enable
 # this, if it's already enabled in /etc/bash.bashrc and /etc/profile
 # sources /etc/bash.bashrc).
@@ -164,4 +168,14 @@ csvtail() {
     { head -n 1 "$1"; tail -n 1 "$1"; } | column -t -s,
 }
 
+
 alias claude='claude --dangerously-skip-permissions'
+alias simon="claude"
+
+#alias codex="codex --search --ask-for-approval "
+
+export UE_ROOT=/opt/ue5
+export UE_EDITOR="$UE_ROOT/Engine/Binaries/Linux/UnrealEditor"
+# The Unreal project moved into the DroneInterceptor repository (airsim_ue5/unreal) on
+# 2026-11-17 and the simulator scripts default to it. Set UE_PROJECT only to run another project.
+source /home/collin/DroneInterceptorWs/DroneInterceptor/scripts/pull_aliases.sh

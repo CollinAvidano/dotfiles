@@ -35,7 +35,7 @@ alias rm='rm -r'
 # Copy aliases
 alias cp='cp -r'
 # lying to myself for the good of the world
-alias scp="rsync -zaP"
+alias scp="rsync -aP"
 # a and P are option collections (covering progress, partial, ownership and recursive mode)
 # z is compression
 
@@ -66,8 +66,8 @@ alias pss='ps -e | grep '
 
 # System info aliases
 # htop instead of top
-if exists htop; then
-    alias top='htop'
+if exists btop; then
+    alias top='btop'
 fi
 
 alias df='df -H'
@@ -194,7 +194,4 @@ alias lock-priv-env="source $PRIVATE_DOTFILES/.personal-env && gpg --symmetric -
 if [ -f $HOME/.program_aliases ]; then
     . $HOME/.program_aliases
 fi
-
-
-alias codex="codex --search --ask-for-approval untrusted"
 
